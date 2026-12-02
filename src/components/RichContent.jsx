@@ -303,7 +303,7 @@ function renderMathInDocument(documentFragment) {
     });
 }
 
-function renderRichHtml(value) {
+export function renderRichHtml(value) {
     if (!value) return '';
 
     let prepared = String(value);
@@ -312,7 +312,11 @@ function renderRichHtml(value) {
         if (ESCAPED_HTML_TAG_REGEX.test(prepared)) {
             prepared = decodeHtmlEntities(prepared);
         } else {
-            // Văn bản thuần (có thể chứa bất đẳng thức 0 < x < 10): escape trước để DOMParser không coi < x > là thẻ HTML.
+            // Văn bản thuần có thể đã được HtmlEncode từ backend (&#39;, &quot;, &amp;, &lt;) hoặc chứa bất đẳng thức (0 < x < 10).
+            // Decode entity trước rồi escape lại để vừa hiện đúng dấu ' " & vừa không để DOMParser coi < x > là thẻ HTML.
+            if (prepared.includes('&')) {
+                prepared = decodeHtmlEntities(prepared);
+            }
             prepared = escapePlainText(prepared);
         }
     }
