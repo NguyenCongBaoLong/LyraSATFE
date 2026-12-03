@@ -64,23 +64,41 @@ export default function TeacherUploadTest() {
         title: '',
         message: '',
         type: 'success', // 'success' hoặc 'error'
-        onConfirm: null
+        onConfirm: null,
+        issueDetails: []
     });
+    const [copiedIdx, setCopiedIdx] = useState(null);
 
-    const showAlert = (title, message, type = 'success', onOk = null) => {
+    const showAlert = (title, message, type = 'success', onOk = null, issueDetails = []) => {
+        setCopiedIdx(null);
         setModalConfig({
             isOpen: true,
             title,
             message,
             type,
-            onConfirm: onOk
+            onConfirm: onOk,
+            issueDetails
         });
     };
 
     const closeModal = () => {
+        setCopiedIdx(null);
         setModalConfig(prev => ({ ...prev, isOpen: false }));
         if (modalConfig.onConfirm) {
             modalConfig.onConfirm();
+        }
+    };
+
+    const handleCopyKeyword = async (keyword, idx) => {
+        if (!keyword) return;
+        try {
+            await navigator.clipboard?.writeText(keyword);
+            setCopiedIdx(idx);
+            setTimeout(() => {
+                setCopiedIdx((prev) => (prev === idx ? null : prev));
+            }, 1500);
+        } catch {
+            // Trình duyệt không cấp quyền clipboard: bỏ qua im lặng.
         }
     };
 
@@ -130,16 +148,19 @@ export default function TeacherUploadTest() {
             );
         } catch (err) {
             const data = err.response?.data;
+            const issueDetails = Array.isArray(data?.issueDetails) ? data.issueDetails : [];
             const issues = Array.isArray(data?.issues) ? data.issues : [];
             const baseMessage = data?.message
                 || 'Lỗi khi tải lên bài test hoặc đọc file Word. Vui lòng kiểm tra lại định dạng file!';
-            const detail = issues.length > 0
+            const detail = issueDetails.length === 0 && issues.length > 0
                 ? `\n\nCác câu cần sửa:\n${issues.slice(0, 8).map((line) => `- ${line}`).join('\n')}`
                 : '';
             showAlert(
-                issues.length > 0 ? 'File Word có lỗi đáp án' : 'Đã xảy ra lỗi',
+                issueDetails.length > 0 || issues.length > 0 ? 'File Word có lỗi cần sửa' : 'Đã xảy ra lỗi',
                 baseMessage + detail,
-                'error'
+                'error',
+                null,
+                issueDetails
             );
         } finally {
             setIsSubmitting(false);
@@ -370,15 +391,57 @@ export default function TeacherUploadTest() {
         {/* CUSTOM MODAL THÔNG BÁO THAY THẾ CHO ALERT TRÌNH DUYỆT */}
             {modalConfig.isOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm animate-fadeIn">
-                    <div className="bg-white rounded-3xl p-8 max-w-md w-full mx-4 shadow-2xl border border-pink-100 text-center transform transition-all">
+                    <div className={`bg-white rounded-3xl p-8 w-full mx-4 shadow-2xl border border-pink-100 text-center transform transition-all ${modalConfig.issueDetails?.length > 0 ? 'max-w-2xl' : 'max-w-md'}`}>
                         <div className={`w-16 h-16 rounded-full flex items-center justify-center text-2xl mx-auto mb-4 shadow-inner ${modalConfig.type === 'success' ? 'bg-pink-100 text-pink-600' : 'bg-rose-100 text-rose-600'}`}>
                             {modalConfig.type === 'success' ? '✨' : '⚠️'}
                         </div>
 
                         <h3 className="text-xl font-bold text-slate-800 mb-2">{modalConfig.title}</h3>
-                        <p className="text-sm text-slate-500 mb-6 leading-relaxed whitespace-pre-line text-left">
+                        <p className="text-sm text-slate-500 mb-4 leading-relaxed whitespace-pre-line text-left">
                             {modalConfig.message}
                         </p>
+
+                        {modalConfig.issueDetails?.length > 0 && (
+                            <div className="max-h-[55vh] overflow-y-auto space-y-3 text-left mb-6 pr-1">
+                                {modalConfig.issueDetails.map((item, idx) => (
+                                    <div
+                                        key={`${item.questionNumber}-${item.reason}-${item.snippet || ''}`}
+                                        className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 space-y-2"
+                                    >
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-rose-600 text-white">
+                                                Câu {item.questionNumber}
+                                            </span>
+                                            {item.searchKeyword && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleCopyKeyword(item.searchKeyword, idx)}
+                                                    className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-white border border-slate-200 hover:border-pink-300 text-slate-700 hover:text-pink-700 transition cursor-pointer"
+                                                >
+                                                    {copiedIdx === idx ? '✓ Đã copy' : '📋 Copy để Ctrl+F'}
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {item.snippet && (
+                                            <p className="text-xs italic text-slate-600 break-words">
+                                                Đoạn tìm trong Word: “{item.snippet}”
+                                            </p>
+                                        )}
+
+                                        <p className="text-xs font-medium text-rose-700 break-words">
+                                            Lỗi: {item.reason}
+                                        </p>
+
+                                        {item.howToFix && (
+                                            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 break-words">
+                                                <strong>Cách sửa:</strong> {item.howToFix}
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
 
                         <button
                             type="button"
