@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Search } from 'lucide-react';
 import Pagination from '../Pagination';
 
 export default function ClassDetailModal({
@@ -11,6 +12,8 @@ export default function ClassDetailModal({
     availableStudents,
     availableStudentCount,
     onLoadMoreAvailableStudents,
+    availableStudentSearch = '',
+    onAvailableStudentSearchChange = () => {},
     studentToAddId,
     setStudentToAddId,
     isLoadingStudents,
@@ -27,6 +30,23 @@ export default function ClassDetailModal({
     onCoordinateClass = null
 }) {
     const [isStudentDropdownOpen, setIsStudentDropdownOpen] = useState(false);
+    // Nhớ nhãn học sinh đã chọn, vì khi đổi từ khoá tìm kiếm học sinh đó có thể không còn trong danh sách
+    const [selectedStudentLabel, setSelectedStudentLabel] = useState('');
+    const studentDropdownRef = useRef(null);
+    const studentSearchInputRef = useRef(null);
+
+    // Mở dropdown thì focus vào ô tìm kiếm; bấm ra ngoài thì đóng
+    useEffect(() => {
+        if (!isStudentDropdownOpen) return undefined;
+        studentSearchInputRef.current?.focus();
+        const handleClickOutside = (event) => {
+            if (studentDropdownRef.current && !studentDropdownRef.current.contains(event.target)) {
+                setIsStudentDropdownOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [isStudentDropdownOpen]);
 
     if (!selectedClass) return null;
 
@@ -47,7 +67,10 @@ export default function ClassDetailModal({
                         </h3>
                     </div>
                     <button 
-                        onClick={onClose}
+                        onClick={() => {
+                            setIsStudentDropdownOpen(false);
+                            onClose();
+                        }}
                         className="w-8 h-8 rounded-full bg-pink-50 hover:bg-pink-100 text-pink-600 font-bold flex items-center justify-center transition cursor-pointer"
                     >
                         ✕
@@ -142,7 +165,7 @@ export default function ClassDetailModal({
                         <span className="text-[11px] text-slate-400">{availableStudentCount} học sinh</span>
                     </div>
                     <form onSubmit={onAddStudent} className="p-4 bg-pink-50/50 rounded-2xl border border-pink-100 flex gap-2 items-start">
-                        <div className="relative w-full">
+                        <div className="relative w-full" ref={studentDropdownRef}>
                             <button
                                 type="button"
                                 onClick={() => setIsStudentDropdownOpen(prev => !prev)}
@@ -150,20 +173,31 @@ export default function ClassDetailModal({
                                 aria-expanded={isStudentDropdownOpen}
                             >
                                 <span className={studentToAddId ? 'text-slate-700' : 'text-slate-400'}>
-                                    {studentToAddId
-                                        ? (() => {
-                                            const selectedStudent = availableStudents.find(s => String(s.id ?? s.Id) === String(studentToAddId));
-                                            return selectedStudent
-                                                ? `${selectedStudent.fullName || selectedStudent.FullName} (${selectedStudent.email || selectedStudent.Email})`
-                                                : '-- Chọn học sinh để thêm vào lớp --';
-                                        })()
+                                    {studentToAddId && selectedStudentLabel
+                                        ? selectedStudentLabel
                                         : '-- Chọn học sinh để thêm vào lớp --'}
                                 </span>
                                 <span className="ml-2">▾</span>
                             </button>
                             {isStudentDropdownOpen && (
+                                <div className="absolute left-0 right-0 top-full z-10 mt-1 rounded-xl border border-pink-200 bg-white shadow-lg overflow-hidden">
+                                <div className="relative border-b border-pink-100 p-1.5">
+                                    <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                                    <input
+                                        ref={studentSearchInputRef}
+                                        type="text"
+                                        value={availableStudentSearch}
+                                        onChange={(e) => onAvailableStudentSearchChange(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setIsStudentDropdownOpen(false);
+                                            if (e.key === 'Enter') e.preventDefault();
+                                        }}
+                                        placeholder="Tìm theo tên hoặc email..."
+                                        className="w-full pl-8 pr-3 py-2 bg-pink-50/50 rounded-lg border border-pink-100 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-pink-400"
+                                    />
+                                </div>
                                 <div
-                                    className="absolute left-0 right-0 top-full z-10 mt-1 max-h-52 overflow-y-auto rounded-xl border border-pink-200 bg-white p-1 shadow-lg"
+                                    className="max-h-52 overflow-y-auto p-1"
                                     onScroll={(e) => {
                                         const element = e.currentTarget;
                                         const isNearBottom = element.scrollTop + element.clientHeight >= element.scrollHeight - 24;
@@ -180,6 +214,7 @@ export default function ClassDetailModal({
                                                 key={value}
                                                 onClick={() => {
                                                     setStudentToAddId(String(value));
+                                                    setSelectedStudentLabel(`${s.fullName || s.FullName} (${s.email || s.Email})`);
                                                     setIsStudentDropdownOpen(false);
                                                 }}
                                                 className={`block w-full rounded-lg px-3 py-2 text-left text-xs hover:bg-pink-50 ${
@@ -190,12 +225,18 @@ export default function ClassDetailModal({
                                             </button>
                                         );
                                     })}
+                                    {!isLoadingStudents && availableStudents.length === 0 && (
+                                        <p className="px-3 py-2 text-center text-xs text-slate-400">
+                                            {availableStudentSearch.trim() ? 'Không tìm thấy học sinh phù hợp' : 'Không còn học sinh nào để thêm'}
+                                        </p>
+                                    )}
                                     {isLoadingStudents && (
                                         <p className="px-3 py-2 text-center text-xs text-slate-400">Đang tải thêm...</p>
                                     )}
                                     {!isLoadingStudents && availableStudents.length < availableStudentCount && (
                                         <p className="px-3 py-2 text-center text-[11px] text-slate-400">Cuộn xuống để tải thêm</p>
                                     )}
+                                </div>
                                 </div>
                             )}
                         </div>
@@ -277,7 +318,10 @@ export default function ClassDetailModal({
                         </button>
                     )}
                     <button 
-                        onClick={onClose}
+                        onClick={() => {
+                            setIsStudentDropdownOpen(false);
+                            onClose();
+                        }}
                         className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs rounded-2xl transition cursor-pointer text-center"
                     >
                         Đóng

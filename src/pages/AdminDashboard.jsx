@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { safeGetUser } from '../utils/safeStorage';
@@ -55,6 +55,10 @@ export default function AdminDashboard() {
     const [availableStudentCount, setAvailableStudentCount] = useState(0);
     const [studentToAddId, setStudentToAddId] = useState('');
     const [isLoadingStudents, setIsLoadingStudents] = useState(false);
+    // Tìm kiếm học sinh trong dropdown "Thêm học sinh vào lớp" (tìm ở backend vì danh sách có phân trang)
+    const [availableStudentSearch, setAvailableStudentSearch] = useState('');
+    const appliedAvailableSearchRef = useRef('');
+    const availableRequestIdRef = useRef(0);
 
     const showAlert = (title, message, type = 'success') => {
         setModal({ isOpen: true, title, message, type });
@@ -310,12 +314,28 @@ export default function AdminDashboard() {
         }
     };
 
+    const getAvailableSearchParam = () => appliedAvailableSearchRef.current || undefined;
+
+    // Mở Modal từ danh sách lớp: xoá từ khoá tìm kiếm cũ của lớp trước
+    const handleOpenClassFromList = (c) => {
+        setAvailableStudentSearch('');
+        appliedAvailableSearchRef.current = '';
+        handleOpenClassStudents(c);
+    };
+
+    const handleCloseClassModal = () => {
+        setSelectedClassForStudents(null);
+        setAvailableStudentSearch('');
+        appliedAvailableSearchRef.current = '';
+    };
+
     // Mở Modal Xem & Quản lý Học Sinh trong Lớp
     const handleOpenClassStudents = async (c, studentPage = 1, availablePage = 1) => {
         const code = c.classCode || c.ClassCode;
         setSelectedClassForStudents(c);
         setIsLoadingStudents(true);
         setStudentToAddId('');
+        const requestId = ++availableRequestIdRef.current;
 
         try {
             const [studentsRes, availableRes, teachersRes] = await Promise.all([
@@ -323,16 +343,19 @@ export default function AdminDashboard() {
                     params: { page: studentPage, pageSize: 8 }
                 }),
                 api.get(`/admin/classes/${code}/available-students`, {
-                    params: { page: availablePage, pageSize: 10 }
+                    params: { page: availablePage, pageSize: 10, search: getAvailableSearchParam() }
                 }),
                 api.get(`/classes/${code}/team`).then(r => ({ data: r.data.teachers || [] })).catch(() => ({ data: [] }))
             ]);
             setClassStudents(studentsRes.data.items);
             setClassStudentPage(studentsRes.data.page);
             setClassStudentCount(studentsRes.data.totalCount);
-            setAvailableStudents(availableRes.data.items);
-            setAvailableStudentPage(availableRes.data.page);
-            setAvailableStudentCount(availableRes.data.totalCount);
+            // Bỏ qua kết quả cũ nếu đã có yêu cầu tìm kiếm mới hơn
+            if (requestId === availableRequestIdRef.current) {
+                setAvailableStudents(availableRes.data.items);
+                setAvailableStudentPage(availableRes.data.page);
+                setAvailableStudentCount(availableRes.data.totalCount);
+            }
             setClassTeachers(teachersRes.data || []);
         } catch (err) {
             console.error("Lỗi lấy danh sách học sinh:", err);
@@ -347,11 +370,14 @@ export default function AdminDashboard() {
 
         const code = selectedClassForStudents.classCode || selectedClassForStudents.ClassCode;
         const nextPage = availableStudentPage + 1;
+        const requestId = availableRequestIdRef.current;
         setIsLoadingStudents(true);
         try {
             const response = await api.get(`/admin/classes/${code}/available-students`, {
-                params: { page: nextPage, pageSize: 10 }
+                params: { page: nextPage, pageSize: 10, search: getAvailableSearchParam() }
             });
+            // Từ khoá đã đổi trong lúc tải thì bỏ kết quả này
+            if (requestId !== availableRequestIdRef.current) return;
             setAvailableStudents(previous => {
                 const existingIds = new Set(previous.map(student => student.id ?? student.Id));
                 const newStudents = response.data.items.filter(student => !existingIds.has(student.id ?? student.Id));
@@ -366,6 +392,37 @@ export default function AdminDashboard() {
             setIsLoadingStudents(false);
         }
     };
+
+    // Tìm kiếm học sinh trong dropdown: chờ 300ms sau khi gõ rồi tải lại trang 1 từ backend
+    // (nếu từ khoá không đổi so với lần áp dụng trước thì không gọi lại API)
+    useEffect(() => {
+        if (!selectedClassForStudents) return undefined;
+        const timeout = setTimeout(async () => {
+            const trimmed = availableStudentSearch.trim();
+            if (trimmed === appliedAvailableSearchRef.current) return;
+            appliedAvailableSearchRef.current = trimmed;
+
+            const code = selectedClassForStudents.classCode || selectedClassForStudents.ClassCode;
+            const requestId = ++availableRequestIdRef.current;
+            setIsLoadingStudents(true);
+            try {
+                const response = await api.get(`/admin/classes/${code}/available-students`, {
+                    params: { page: 1, pageSize: 10, search: trimmed || undefined }
+                });
+                if (requestId !== availableRequestIdRef.current) return;
+                setAvailableStudents(response.data.items);
+                setAvailableStudentPage(response.data.page);
+                setAvailableStudentCount(response.data.totalCount);
+            } catch (err) {
+                if (requestId !== availableRequestIdRef.current) return;
+                console.error("Lỗi tìm kiếm học sinh:", err);
+                showAlert("Lỗi", "Không thể tìm kiếm học sinh.", "error");
+            } finally {
+                if (requestId === availableRequestIdRef.current) setIsLoadingStudents(false);
+            }
+        }, 300);
+        return () => clearTimeout(timeout);
+    }, [availableStudentSearch, selectedClassForStudents]);
 
     // Xử lý Thêm Học Sinh vào Lớp
     const handleAddStudentToClass = async (e) => {
@@ -591,7 +648,7 @@ export default function AdminDashboard() {
                             pageSize={8}
                             totalCount={classListing.totalCount}
                             onPageChange={setClassPage}
-                            onOpenClass={handleOpenClassStudents} 
+                            onOpenClass={handleOpenClassFromList} 
                             onDeleteClass={handleDeleteClass} 
                             onAssignTeacher={handleAssignTeacher} 
                         />
@@ -602,7 +659,7 @@ export default function AdminDashboard() {
             {/* Modal Chi tiết & Thêm học sinh vào lớp */}
             <ClassDetailModal 
                 selectedClass={selectedClassForStudents}
-                onClose={() => setSelectedClassForStudents(null)}
+                onClose={handleCloseClassModal}
                 classStudents={classStudents}
                 classStudentPage={classStudentPage}
                 classStudentCount={classStudentCount}
@@ -614,6 +671,8 @@ export default function AdminDashboard() {
                 availableStudents={availableStudents}
                 availableStudentCount={availableStudentCount}
                 onLoadMoreAvailableStudents={handleLoadMoreAvailableStudents}
+                availableStudentSearch={availableStudentSearch}
+                onAvailableStudentSearchChange={setAvailableStudentSearch}
                 studentToAddId={studentToAddId}
                 setStudentToAddId={setStudentToAddId}
                 isLoadingStudents={isLoadingStudents}
