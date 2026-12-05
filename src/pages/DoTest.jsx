@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import api from '../api';
 import TextHighlighter from '../components/TextHighlighter';
 import RichContent from '../components/RichContent';
+import AnswerOption from '../components/AnswerOption';
 import { safeGetUser, safeParseSession } from '../utils/safeStorage';
 import scoreImage0To25 from '../assets/0-25.png';
 import scoreImage25To50 from '../assets/25-50.png';
@@ -96,6 +97,7 @@ export default function DoTest() {
     const storagePrefix = studentId ? `test_${studentId}_${id}` : `test_${id}`;
     const answersKey = `${storagePrefix}_answers`;
     const marksKey = `${storagePrefix}_marks`;
+    const eliminatedKey = `${storagePrefix}_eliminated`;
     const timeLeftKey = `${storagePrefix}_time_left`;
     const startTimeKey = `${storagePrefix}_start_time`;
 
@@ -106,6 +108,11 @@ export default function DoTest() {
 
     const [markedQuestions, setMarkedQuestions] = useState(() =>
         safeParseSession(marksKey, {})
+    );
+
+    // Đáp án học sinh đã loại trừ theo từng câu: { [questionId]: ['A', 'B'] }. Chỉ hỗ trợ làm bài, không gửi lên server.
+    const [eliminatedOptions, setEliminatedOptions] = useState(() =>
+        safeParseSession(eliminatedKey, {})
     );
 
     // 2. Lưu trực tiếp số giây còn lại bằng ref + component đồng hồ riêng để rời bài không mất, không re-render đề mỗi giây.
@@ -179,6 +186,14 @@ export default function DoTest() {
             // Ignore quota errors
         }
     }, [markedQuestions, marksKey]);
+
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(eliminatedKey, JSON.stringify(eliminatedOptions));
+        } catch {
+            // Ignore quota errors
+        }
+    }, [eliminatedOptions, eliminatedKey]);
 
     // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick retries fetching test on error
     useEffect(() => {
@@ -276,6 +291,7 @@ export default function DoTest() {
 
             sessionStorage.removeItem(answersKey);
             sessionStorage.removeItem(marksKey);
+            sessionStorage.removeItem(eliminatedKey);
             sessionStorage.removeItem(timeLeftKey);
             sessionStorage.removeItem(startTimeKey);
 
@@ -312,7 +328,7 @@ export default function DoTest() {
             isSubmittingRef.current = false;
             setIsSubmitting(false);
         }
-    }, [answersKey, closeModal, id, marksKey, navigate, selectedAnswers, showAlert, startTimeKey, studentId, testData, timeLeftKey]);
+    }, [answersKey, closeModal, eliminatedKey, id, marksKey, navigate, selectedAnswers, showAlert, startTimeKey, studentId, testData, timeLeftKey]);
 
     useEffect(() => {
         submitHandlerRef.current = handleConfirmSubmit;
@@ -407,10 +423,35 @@ export default function DoTest() {
     const hasPassage = Boolean(currentQ?.passageText && currentQ.passageText.trim());
 
     const handleSelectOption = (optionKey) => {
+        // Đáp án đã bị loại thì không cho chọn, phải hoàn tác trước
+        if ((eliminatedOptions[currentQ.id] || []).includes(optionKey)) return;
         setSelectedAnswers({
             ...selectedAnswers,
             [currentQ.id]: optionKey
         });
+    };
+
+    // Loại / bỏ loại một đáp án của câu hiện tại. Loại đúng đáp án đang chọn thì bỏ chọn luôn.
+    const handleToggleEliminate = (optionKey) => {
+        const questionId = currentQ.id;
+        const current = eliminatedOptions[questionId] || [];
+        const isEliminated = current.includes(optionKey);
+        const next = isEliminated ? current.filter(key => key !== optionKey) : [...current, optionKey];
+
+        setEliminatedOptions(prev => {
+            const updated = { ...prev };
+            if (next.length > 0) updated[questionId] = next;
+            else delete updated[questionId];
+            return updated;
+        });
+
+        if (!isEliminated && selectedAnswers[questionId] === optionKey) {
+            setSelectedAnswers(prev => {
+                const updated = { ...prev };
+                delete updated[questionId];
+                return updated;
+            });
+        }
     };
 
     // Câu tự luận: lưu nguyên chuỗi học sinh gõ; gõ rỗng thì coi như chưa trả lời.
@@ -706,36 +747,15 @@ export default function DoTest() {
                                     { key: 'D', text: currentQ.optionD }
                                 ].map(opt => (
                                     opt.text && (
-                                        // biome-ignore lint/a11y/useSemanticElements: option row keeps rich math/text selectable and contains block content
-                                        <div 
+                                        <AnswerOption
                                             key={opt.key}
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() => handleSelectOption(opt.key)}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    handleSelectOption(opt.key);
-                                                }
-                                            }}
-                                            className={`flex items-center gap-3.5 p-3.5 md:p-4 rounded-2xl border cursor-pointer transition ${
-                                                selectedAnswers[currentQ.id] === opt.key 
-                                                    ? 'border-pink-500 bg-pink-50/50 shadow-xs ring-1 ring-pink-500' 
-                                                    : 'border-slate-200 hover:border-slate-300 bg-white hover:bg-slate-50/60'
-                                            }`}
-                                        >
-                                            <div className={`w-7 h-7 rounded-full border flex items-center justify-center font-bold text-xs transition flex-shrink-0 ${
-                                                selectedAnswers[currentQ.id] === opt.key 
-                                                    ? 'bg-pink-500 text-white border-pink-500 shadow-xs' 
-                                                    : 'border-slate-300 text-slate-600 bg-slate-50'
-                                            }`}>
-                                                {opt.key}
-                                            </div>
-                                            <RichContent
-                                                content={opt.text}
-                                                className="option-rich flex-1 min-w-0 overflow-x-auto text-sm font-medium text-slate-800 select-text cursor-text"
-                                            />
-                                        </div>
+                                            optionKey={opt.key}
+                                            text={opt.text}
+                                            isSelected={selectedAnswers[currentQ.id] === opt.key}
+                                            isEliminated={(eliminatedOptions[currentQ.id] || []).includes(opt.key)}
+                                            onSelect={handleSelectOption}
+                                            onToggleEliminate={handleToggleEliminate}
+                                        />
                                     )
                                 ))}
                             </div>
