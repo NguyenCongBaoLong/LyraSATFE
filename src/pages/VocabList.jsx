@@ -4,19 +4,20 @@ import api from '../api';
 import StudentSidebar from '../components/StudentSidebar';
 import NotificationBell from '../components/NotificationBell';
 import Pagination from '../components/Pagination';
+import { safeGetUser } from '../utils/safeStorage';
 
 const LIST_PAGE_SIZE = 8;
 const VOCAB_PAGE_SIZE = 10;
 
+// Mỗi bộ từ xác định bằng (tên bộ, mã lớp); classCode = null là bộ dùng chung
+const seriesKey = (s) => `${s.classCode || ''}::${s.seriesName}`;
+
 export default function VocabList() {
-    const [classList, setClassList] = useState([]);
-    const [classPage, setClassPage] = useState(1);
-    const [classCount, setClassCount] = useState(0);
-    const [selectedClass, setSelectedClass] = useState(null); // Bước 1: Lớp đang chọn
+    const studentId = safeGetUser()?.id ?? null;
     const [seriesList, setSeriesList] = useState([]);
     const [seriesPage, setSeriesPage] = useState(1);
     const [seriesCount, setSeriesCount] = useState(0);
-    const [selectedSeries, setSelectedSeries] = useState(null); // Bước 2: Series đang chọn
+    const [selectedSeries, setSelectedSeries] = useState(null); // { seriesName, classCode }
     const [vocabList, setVocabList] = useState([]);
     const [vocabPage, setVocabPage] = useState(1);
     const [vocabCount, setVocabCount] = useState(0);
@@ -29,40 +30,13 @@ export default function VocabList() {
 
     const navigate = useNavigate();
 
-    // Tải từng trang danh sách lớp học.
+    // Tải danh sách bộ từ học sinh được xem: bộ dùng chung + bộ riêng của các lớp đang học.
     // biome-ignore lint/correctness/useExhaustiveDependencies: retryTick triggers manual refetch
     useEffect(() => {
         setLoadError('');
         const controller = new AbortController();
-        api.get('/vocabularies/classes', {
-            params: { page: classPage, pageSize: LIST_PAGE_SIZE },
-            signal: controller.signal
-        })
-            .then(res => {
-                setClassList(res.data.items);
-                setClassCount(res.data.totalCount);
-                setClassPage(res.data.page);
-            })
-            .catch(err => {
-                if (err.code === 'ERR_CANCELED') return;
-                console.error('Lỗi tải danh sách lớp từ vựng:', err);
-                setClassList([]);
-                setClassCount(0);
-                setLoadError('Không tải được danh sách lớp từ vựng. Vui lòng thử lại.');
-            });
-        return () => {
-            controller.abort();
-        };
-    }, [classPage, retryTick]);
-
-    // Tải danh sách series cho lớp và trang hiện tại.
-    // biome-ignore lint/correctness/useExhaustiveDependencies: retryTick triggers manual refetch
-    useEffect(() => {
-        if (!selectedClass) return;
-        setLoadError('');
-        const controller = new AbortController();
-        api.get(`/vocabularies/class/${encodeURIComponent(selectedClass)}/series`, {
-            params: { page: seriesPage, pageSize: LIST_PAGE_SIZE },
+        api.get('/vocabularies/series', {
+            params: { studentId: studentId || undefined, page: seriesPage, pageSize: LIST_PAGE_SIZE },
             signal: controller.signal
         })
             .then(res => {
@@ -80,28 +54,19 @@ export default function VocabList() {
         return () => {
             controller.abort();
         };
-    }, [selectedClass, seriesPage, retryTick]);
-
-    // 1. Khi chọn lớp, quay về trang đầu của các series.
-    const handleSelectClass = (classCode) => {
-        setLoadError('');
-        setSelectedClass(classCode);
-        setSelectedSeries(null);
-        setStudyMode(false);
-        setSeriesPage(1);
-    };
+    }, [studentId, seriesPage, retryTick]);
 
     // Tải bộ thẻ theo trang để không lấy toàn bộ từ vựng cùng lúc.
     // biome-ignore lint/correctness/useExhaustiveDependencies: retryTick triggers manual refetch
     useEffect(() => {
-        if (!selectedClass || !selectedSeries || !studyMode) return;
+        if (!selectedSeries || !studyMode) return;
         setLoadError('');
         const controller = new AbortController();
         setIsLoadingVocab(true);
         api.get(
-            `/vocabularies/class/${encodeURIComponent(selectedClass)}/series/${encodeURIComponent(selectedSeries)}`,
+            `/vocabularies/series/${encodeURIComponent(selectedSeries.seriesName)}`,
             {
-                params: { page: vocabPage, pageSize: VOCAB_PAGE_SIZE },
+                params: { classCode: selectedSeries.classCode || undefined, page: vocabPage, pageSize: VOCAB_PAGE_SIZE },
                 signal: controller.signal
             }
         )
@@ -123,12 +88,12 @@ export default function VocabList() {
         return () => {
             controller.abort();
         };
-    }, [selectedClass, selectedSeries, studyMode, vocabPage, retryTick]);
+    }, [selectedSeries, studyMode, vocabPage, retryTick]);
 
-    // 2. Khi chọn series, bắt đầu học từ trang đầu tiên.
-    const handleSelectSeries = (seriesName) => {
+    // Khi chọn series, bắt đầu học từ trang đầu tiên.
+    const handleSelectSeries = (series) => {
         setLoadError('');
-        setSelectedSeries(seriesName);
+        setSelectedSeries(series);
         setVocabList([]);
         setVocabCount(0);
         setCurrentIndex(0);
@@ -153,10 +118,9 @@ export default function VocabList() {
         <div className="min-h-screen bg-[#FFF5F7] text-slate-800 flex font-sans select-none">
             <StudentSidebar
                 onVocabularyClick={() => {
-                    setSelectedClass(null);
                     setSelectedSeries(null);
                     setStudyMode(false);
-                    setClassPage(1);
+                    setSeriesPage(1);
                 }}
             />
 
@@ -167,13 +131,11 @@ export default function VocabList() {
                     <div>
                         <h1 className="text-xl font-black text-pink-900">
                             {studyMode 
-                                ? `Đang học: ${currentCard?.word}` 
-                                : selectedClass 
-                                    ? `Khóa học từ vựng - Lớp ${selectedClass}` 
-                                    : 'Chọn lớp học từ vựng'}
+                                ? `Đang học: ${currentCard?.word ?? ''}` 
+                                : 'Từ vựng'}
                         </h1>
                         <p className="text-xs text-slate-400 mt-0.5">
-                            {studyMode ? 'Chế độ lật thẻ Flashcard thông minh' : selectedClass ? 'Chọn bộ từ vựng (Series) bên dưới để bắt đầu học' : 'Vui lòng chọn lớp học của bạn để tiếp tục'}
+                            {studyMode ? 'Chế độ lật thẻ Flashcard thông minh' : 'Chọn bộ từ vựng (Series) bên dưới để bắt đầu học'}
                         </p>
                     </div>
 
@@ -181,10 +143,6 @@ export default function VocabList() {
                         {studyMode ? (
                             <button type="button" onClick={() => setStudyMode(false)} className="text-xs bg-pink-50 hover:bg-pink-100 text-pink-700 font-bold px-4 py-2.5 rounded-2xl border border-pink-200 transition cursor-pointer">
                                 ← Quay lại chọn Series
-                            </button>
-                        ) : selectedClass ? (
-                            <button type="button" onClick={() => setSelectedClass(null)} className="text-xs bg-pink-50 hover:bg-pink-100 text-pink-700 font-bold px-4 py-2.5 rounded-2xl border border-pink-200 transition cursor-pointer">
-                                ← Chọn lớp khác
                             </button>
                         ) : (
                             <button type="button" onClick={() => navigate('/home')} className="text-xs bg-pink-50 hover:bg-pink-100 text-pink-700 font-bold px-4 py-2.5 rounded-2xl border border-pink-200 transition cursor-pointer">
@@ -195,7 +153,7 @@ export default function VocabList() {
                     </div>
                 </div>
 
-                {/* GIAO DIỆN 1: Chọn Lớp học trước */}
+                {/* Danh sách bộ từ (dùng chung + riêng lớp) */}
                 {loadError ? (
                     <div role="alert" className="bg-white p-10 rounded-3xl border border-rose-200 text-center space-y-4 shadow-sm">
                         <p className="text-sm font-bold text-rose-600">{loadError}</p>
@@ -207,43 +165,10 @@ export default function VocabList() {
                             Thử lại
                         </button>
                     </div>
-                ) : !selectedClass ? (
-                    <>
-                    {classList.length === 0 ? (
-                        <div className="bg-white p-12 rounded-3xl border border-pink-100 text-center text-xs text-slate-400 shadow-sm">
-                            Chưa có lớp từ vựng nào.
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6">
-                            {classList.map((cls) => (
-                                <button
-                                    type="button"
-                                    key={cls}
-                                    onClick={() => handleSelectClass(cls)}
-                                    className="w-full bg-white p-6 rounded-3xl border border-pink-100 hover:border-pink-400 hover:shadow-lg cursor-pointer transition text-center group"
-                                >
-                                    <div className="text-4xl mb-3 group-hover:scale-110 transition">🏫</div>
-                                    <h3 className="font-extrabold text-pink-700 text-lg mb-1">Lớp {cls}</h3>
-                                    <p className="text-xs text-slate-400">Xem khóa học từ vựng</p>
-                                    <span className="inline-block mt-4 px-4 py-2 bg-pink-500 group-hover:bg-pink-600 text-white text-xs font-bold rounded-xl transition shadow-md shadow-pink-500/20">
-                                        Vào lớp →
-                                    </span>
-                                </button>
-                            ))}
-                        </div>
-                    )}
-                    <Pagination
-                        page={classPage}
-                        pageSize={LIST_PAGE_SIZE}
-                        totalCount={classCount}
-                        onPageChange={setClassPage}
-                    />
-                    </>
                 ) : !studyMode ? (
-                    /* GIAO DIỆN 2: Hiển thị danh sách Series sau khi đã chọn Lớp */
                     seriesList.length === 0 ? (
                         <div className="bg-white p-12 rounded-3xl border border-pink-100 text-center text-xs text-slate-400 shadow-sm">
-                            Chưa có bộ từ vựng nào cho lớp {selectedClass}.
+                            Chưa có bộ từ vựng nào.
                         </div>
                     ) : (
                         <>
@@ -251,14 +176,18 @@ export default function VocabList() {
                             {seriesList.map((s) => (
                                 <button
                                     type="button"
-                                    key={s}
+                                    key={seriesKey(s)}
                                     onClick={() => handleSelectSeries(s)}
                                     className="w-full bg-white p-6 rounded-3xl border border-pink-100 hover:border-pink-400 hover:shadow-lg cursor-pointer transition text-center group"
                                 >
                                     <div className="text-4xl mb-3 group-hover:scale-110 transition">📖</div>
-                                    <h3 className="font-extrabold text-pink-700 text-lg mb-1">{s}</h3>
-                                    <p className="text-xs text-slate-400">Lớp: {selectedClass}</p>
-                                    <span className="inline-block mt-4 px-4 py-2 bg-pink-500 group-hover:bg-pink-600 text-white text-xs font-bold rounded-xl transition shadow-md shadow-pink-500/20">
+                                    <h3 className="font-extrabold text-pink-700 text-lg mb-1">{s.seriesName}</h3>
+                                    <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg ${
+                                        s.classCode ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-pink-50 text-pink-600 border border-pink-100'
+                                    }`}>
+                                        {s.classCode ? `Lớp ${s.classCode}` : 'Dùng chung'}
+                                    </span>
+                                    <span className="block w-fit mx-auto mt-4 px-4 py-2 bg-pink-500 group-hover:bg-pink-600 text-white text-xs font-bold rounded-xl transition shadow-md shadow-pink-500/20">
                                         Xem từ vựng →
                                     </span>
                                 </button>
@@ -276,7 +205,7 @@ export default function VocabList() {
                     /* GIAO DIỆN 3: Vào học Flashcard trực tiếp */
                     <div className="max-w-2xl mx-auto flex flex-col items-center">
                         <div className="w-full flex justify-between items-center text-xs font-bold text-slate-400 mb-3">
-                            <span>Từ {currentWordNumber} / {vocabCount} trong {selectedSeries}</span>
+                            <span>Từ {currentWordNumber} / {vocabCount} trong {selectedSeries?.seriesName}</span>
                             <span>{vocabCount ? Math.round((currentWordNumber / vocabCount) * 100) : 0}% Hoàn thành</span>
                         </div>
                         <div className="w-full bg-pink-100 h-2 rounded-full mb-6 overflow-hidden">

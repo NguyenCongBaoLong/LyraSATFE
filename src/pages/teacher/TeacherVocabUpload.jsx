@@ -7,6 +7,9 @@ export default function TeacherVocabUpload() {
     const navigate = useNavigate();
 
     const [seriesName, setSeriesName] = useState('');
+    // Phạm vi bộ từ: 'shared' = dùng chung cho tất cả lớp (mặc định), 'class' = riêng cho một lớp
+    const [scope, setScope] = useState('shared');
+    const [targetClassCode, setTargetClassCode] = useState(selectedClass || '');
     const [uploadMode, setUploadMode] = useState('text'); // 'text' (Nhập tay) hoặc 'file' (Tải lên file Word)
     const [vocabText, setVocabText] = useState('');
     const [vocabFile, setVocabFile] = useState(null);
@@ -20,6 +23,13 @@ export default function TeacherVocabUpload() {
             setMessage({ text: 'Vui lòng nhập tên bộ từ vựng.', type: 'error' });
             return;
         }
+
+        const classCodeToSend = scope === 'class' ? targetClassCode.trim() : '';
+        if (scope === 'class' && !classCodeToSend) {
+            setMessage({ text: 'Vui lòng nhập mã lớp cho bộ từ vựng riêng.', type: 'error' });
+            return;
+        }
+        const scopeLabel = classCodeToSend ? `riêng lớp ${classCodeToSend}` : 'dùng chung cho tất cả lớp';
 
         setIsSubmitting(true);
         setMessage({ text: '', type: '' });
@@ -37,7 +47,7 @@ export default function TeacherVocabUpload() {
                     const parts = line.split('|').map(p => p.trim());
                     if (parts.length >= 2) {
                         return {
-                            classCode: selectedClass || "SAT01",
+                            classCode: classCodeToSend || null,
                             seriesName: seriesName.trim(),
                             word: parts[0],
                             definition: parts[1],
@@ -57,7 +67,7 @@ export default function TeacherVocabUpload() {
                     await api.post('/vocabularies', item);
                 }
 
-                setMessage({ text: `Thành công! Đã tải lên ${items.length} từ vựng vào bộ "${seriesName}".`, type: 'success' });
+                setMessage({ text: `Thành công! Đã tải lên ${items.length} từ vựng vào bộ "${seriesName}" (${scopeLabel}).`, type: 'success' });
             } else {
                 if (!vocabFile) {
                     setMessage({ text: 'Vui lòng chọn file Word (.docx) để tải lên.', type: 'error' });
@@ -67,14 +77,14 @@ export default function TeacherVocabUpload() {
 
                 const formData = new FormData();
                 formData.append('seriesName', seriesName.trim());
-                formData.append('classCode', selectedClass || "SAT01");
+                formData.append('classCode', classCodeToSend);
                 formData.append('file', vocabFile);
 
                 const response = await api.post('/vocabularies/upload-vocab-file', formData, {
                     headers: { 'Content-Type': 'multipart/form-data' }
                 });
 
-                setMessage({ text: response.data.message || `Thành công bộ từ vựng "${seriesName}".`, type: 'success' });
+                setMessage({ text: `${response.data.message || `Thành công bộ từ vựng "${seriesName}".`} (${scopeLabel})`, type: 'success' });
             }
 
             setVocabText('');
@@ -95,7 +105,7 @@ export default function TeacherVocabUpload() {
             <div className="bg-white p-6 rounded-3xl border border-pink-100 shadow-sm flex justify-between items-center">
                 <div>
                     <h1 className="text-xl font-black text-pink-900">Tải lên bộ từ vựng (Vocab)</h1>
-                    <p className="text-xs text-slate-400 mt-0.5">Đang thêm từ vựng cho lớp: <strong className="text-pink-600">{selectedClass}</strong></p>
+                    <p className="text-xs text-slate-400 mt-0.5">Mặc định bộ từ dùng chung cho tất cả lớp; có thể chọn tạo riêng cho một lớp.</p>
                 </div>
                 <button 
                     onClick={() => navigate('/teacher/overview')}
@@ -119,6 +129,46 @@ export default function TeacherVocabUpload() {
                             placeholder="Ví dụ: SAT Vocab - Day 1"
                             className="w-full px-4 py-3 rounded-2xl border border-pink-200 focus:border-pink-500 focus:outline-none text-xs font-medium text-slate-700 bg-pink-50/30"
                         />
+                    </div>
+
+                    {/* PHẠM VI: DÙNG CHUNG (MẶC ĐỊNH) HOẶC RIÊNG MỘT LỚP */}
+                    <div>
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                            Phạm vi bộ từ vựng:
+                        </label>
+                        <div className="grid grid-cols-2 gap-3 p-1 bg-pink-50/50 rounded-2xl border border-pink-100">
+                            <button
+                                type="button"
+                                onClick={() => setScope('shared')}
+                                aria-pressed={scope === 'shared'}
+                                className={`py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${scope === 'shared' ? 'bg-pink-500 text-white shadow-md' : 'text-slate-600 hover:bg-pink-100/50'}`}
+                            >
+                                Dùng chung cho tất cả lớp
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setScope('class');
+                                    if (!targetClassCode && selectedClass) setTargetClassCode(selectedClass);
+                                }}
+                                aria-pressed={scope === 'class'}
+                                className={`py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${scope === 'class' ? 'bg-pink-500 text-white shadow-md' : 'text-slate-600 hover:bg-pink-100/50'}`}
+                            >
+                                Riêng cho một lớp
+                            </button>
+                        </div>
+                        {scope === 'class' ? (
+                            <input
+                                type="text"
+                                value={targetClassCode}
+                                onChange={(e) => setTargetClassCode(e.target.value)}
+                                placeholder="Nhập mã lớp, ví dụ: ES2612"
+                                aria-label="Mã lớp"
+                                className="mt-3 w-full px-4 py-3 rounded-2xl border border-pink-200 focus:border-pink-500 focus:outline-none text-xs font-bold text-slate-700 bg-pink-50/30 uppercase"
+                            />
+                        ) : (
+                            <p className="mt-2 text-[11px] text-slate-400">Tất cả học sinh ở mọi lớp đều thấy bộ từ này.</p>
+                        )}
                     </div>
 
                     {/* CHỌN PHƯƠNG THỨC NHẬP LIỆU */}
